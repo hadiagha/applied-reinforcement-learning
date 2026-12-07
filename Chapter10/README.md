@@ -6,7 +6,7 @@ This chapter implements a full **Reinforcement Learning from Human Feedback (RLH
 
 ## Prerequisites and installation
 
-Familiarity with tensors, token generation and the policy-gradient update in Chapter 9. The clipping exercise runs on a CPU. For training, use a CUDA-enabled PyTorch environment and a writable directory for model weights and stage checkpoints. The bounded run was tested on a 24 GB RunPod GPU.
+Familiarity with tensors, token generation and the policy-gradient update in Chapter 9. The clipping exercise runs on a CPU. For training, use a CUDA-enabled PyTorch environment and a writable directory for model weights and stage checkpoints. The earlier token-level experiment ran on a 24 GB RunPod GPU. The response-level update was checked locally on CPU.
 
 PyTorch handles training, Transformers loads Qwen and its tokenizer, tqdm reports progress, NumPy supports numerical work, and Jinja2 is available for tokenizer templates. The versions are pinned in [requirements.txt](requirements.txt).
 
@@ -126,9 +126,7 @@ The margin pushes the model to not just rank correctly but by a meaningful gap. 
 
 The PPO trainer wraps the SFT model with a value head (`ValueHead`) that estimates the expected cumulative reward from a given state. A frozen copy of the SFT model serves as the reference policy for computing KL divergence.
 
-For each response token the trainer stores the old policy and reference log probabilities and the value of the preceding prefix. Sampling uses temperature 1 and the full vocabulary. The terminal token receives the reward-model score and the language and keyword bonuses; each token also receives its own signed log-probability penalty. GAE works backward over the response with zero terminal bootstrap. The collector normalizes advantages across all response tokens in the collection.
-
-The update excludes prompt tokens and padding. It clips the token probability ratio and value update, adds an entropy bonus, and reuses the recorded response tokens for the configured number of PPO passes. The controller adjusts the KL coefficient once per collection. A genuine end-of-sequence token counts even when its ID also serves as padding.
+Each rollout stores one reward, one prompt value and one score for the whole response. The score is the mean log probability of the generated tokens, including EOS. The update compares old and new scores for the same response and excludes prompt and padding positions. Taking the exponential of a difference of means gives a length-normalized score ratio. Sampling uses the chapter’s temperature and top-p settings, while scoring uses the model logits before those filters.
 
 ### Stage 4 — Evaluation (`SafetyEvaluator`, `compare_models`)
 

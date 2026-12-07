@@ -12,8 +12,8 @@ class DynamicPricingEnv:
     """
 
     def __init__(self, total_time_periods=10, initial_inventory=50,
-                 price_levels=None, base_demand_per_period=20,
-                 price_sensitivity=1.5, unsold_penalty_per_item=0.5):
+                 price_levels=None, base_demand_per_period=10,
+                 price_sensitivity=2, unsold_penalty_per_item=0.5):
         """
         Initializes the environment.
 

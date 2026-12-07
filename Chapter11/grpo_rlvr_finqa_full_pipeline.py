@@ -64,8 +64,6 @@ import argparse
 from dataclasses import dataclass, field
 from typing import List, Dict, Tuple, Optional, Any
 
-from score_financial_answer import verify
-
 import numpy as np
 import torch
 import torch.nn as nn
@@ -178,7 +176,6 @@ class GRPOConfig:
     # --- logging / checkpointing ---
     log_every: int = 5
     save_every: int = 50
-    verifier: str = "historical"
 
 
 @dataclass
@@ -451,7 +448,6 @@ class FinQADataset(Dataset):
         return {
             "prompt": build_prompt(record, self.tokenizer, self.max_prompt_length),
             "gold": record["qa"]["exe_ans"],
-            "qa": record["qa"],
             "question": record["qa"]["question"],
             "id": record.get("id", str(idx)),
         }
@@ -584,8 +580,7 @@ def numbers_match(pred: float, gold: float, tol: float) -> bool:
     return any(close(c, gold) for c in candidates)
 
 
-def compute_reward(generated_text: str, gold: Any, config: GRPOConfig,
-                   qa: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def compute_reward(generated_text: str, gold: Any, config: GRPOConfig) -> Dict[str, Any]:
     """Score one generated answer against the gold answer.
 
     Reward = (reward_correct if the answer is correct)
@@ -602,17 +597,17 @@ def compute_reward(generated_text: str, gold: Any, config: GRPOConfig,
     reward = 0.0
     correct = False
 
-    if config.verifier == "conservative":
-        if qa is None:
-            raise ValueError("The conservative verifier needs the FinQA question and answer annotations")
-        correct, _ = verify(generated_text, qa, config.answer_tol)
-    elif config.verifier == "historical":
-        if isinstance(gold, str):
-            correct = parsed["yesno"] == gold.strip().lower()
-        elif parsed["number"] is not None:
-            correct = numbers_match(parsed["number"], float(gold), config.answer_tol)
+    gold_is_str = isinstance(gold, str)
+    if gold_is_str:
+        # yes/no question: compare strings.
+        gold_norm = gold.strip().lower()
+        if parsed["yesno"] is not None and parsed["yesno"] == gold_norm:
+            correct = True
     else:
-        raise ValueError(f"Unknown verifier {config.verifier!r}")
+        # numeric question.
+        gold_val = float(gold)
+        if parsed["number"] is not None and numbers_match(parsed["number"], gold_val, config.answer_tol):
+            correct = True
 
     if correct:
         reward += config.reward_correct
@@ -754,7 +749,7 @@ class GRPOTrainer:
             roll = self.generate_group(item["prompt"])
             rewards, corrects, boxes = [], [], []
             for resp in roll["responses"]:
-                r = compute_reward(resp, item["gold"], self.config, item["qa"])
+                r = compute_reward(resp, item["gold"], self.config)
                 rewards.append(r["reward"])
                 corrects.append(r["correct"])
                 boxes.append(r["has_box"])
@@ -1008,7 +1003,7 @@ def evaluate(model, tokenizer, dataset: FinQADataset, model_config: ModelConfig,
         with torch.autocast(device_type="cuda", dtype=model_config.dtype, enabled=use_amp):
             out = model.generate(**gen_kwargs)
         response = tokenizer.decode(out[0, prompt_len:], skip_special_tokens=True)
-        result = compute_reward(response, item["gold"], grpo_config, item["qa"])
+        result = compute_reward(response, item["gold"], grpo_config)
         correct += int(result["correct"])
         has_box += int(result["has_box"])
 
@@ -1077,7 +1072,6 @@ def print_comparison_examples(results: Dict[str, Any], num_examples: int = 4):
 def create_evaluation_report(results: Dict[str, Any], output_path: str) -> Dict[str, Any]:
     """Write a JSON report of the base-vs-tuned comparison."""
     report = {
-        "verifier": results.get("verifier", "historical"),
         "base_accuracy": results["base"]["accuracy"],
         "grpo_accuracy": results["grpo"]["accuracy"],
         "improvement": results["improvement"],
@@ -1108,7 +1102,6 @@ def run_full_pipeline(
     learning_rate: Optional[float] = None,
     kl_coef: Optional[float] = None,
     skip_train: bool = False,
-    verifier: str = "conservative",
 ) -> Dict[str, Any]:
     """End-to-end: load model + LoRA, GRPO-train, then compare base vs. tuned."""
     set_seed(42)
@@ -1120,7 +1113,7 @@ def run_full_pipeline(
         model_config.model_name = model_name
     if max_new_tokens is not None:
         model_config.max_new_tokens = max_new_tokens
-    grpo_config = GRPOConfig(verifier=verifier)
+    grpo_config = GRPOConfig()
     if num_iterations is not None:
         grpo_config.num_iterations = num_iterations
     if group_size is not None:
@@ -1144,7 +1137,6 @@ def run_full_pipeline(
     print("CHAPTER 11: GRPO + LoRA + RLVR on FinQA")
     print("=" * 60)
     print(f"Model  : {model_config.model_name}")
-    print(f"Verifier: {verifier}")
     print(f"Device : {model_config.device}  dtype: {model_config.dtype}")
 
     # ---- tokenizer ----
@@ -1203,23 +1195,18 @@ def run_full_pipeline(
     else:
         # Eval-only mode: try to load a previously trained adapter.
         adapter_path = os.path.join(output_dir, "lora_adapter.pt")
-        if not os.path.isfile(adapter_path):
-            raise FileNotFoundError(f"Evaluation requires the trained adapter at {adapter_path}")
-        if os.path.exists(adapter_path):
-            state = torch.load(adapter_path, map_location=model_config.device)
-            own = dict(model.named_parameters())
-            expected = {name for name in own if "lora_" in name}
-            if set(state) != expected or any(own[k].shape != state[k].shape for k in expected):
-                raise ValueError("Adapter keys or tensor dimensions do not match the configured model")
-            for name, tensor in state.items():
-                if name in own:
-                    own[name].data.copy_(tensor.to(model_config.device))
-            print(f"Loaded adapter from {adapter_path}")
+        state = torch.load(adapter_path, map_location=model_config.device, weights_only=True)
+        adapters = {name: p for name, p in model.named_parameters() if "lora_" in name}
+        if state.keys() != adapters.keys() or any(state[k].shape != p.shape for k, p in adapters.items()):
+            raise ValueError("Adapter keys or tensor dimensions do not match the configured model")
+        with torch.no_grad():
+            for name, param in adapters.items():
+                param.copy_(state[name])
+        print(f"Loaded adapter from {adapter_path}")
 
     # ---- Stage 3: evaluation ----
     results = compare_models(model, tokenizer, test_dataset, model_config,
                              eval_config, grpo_config)
-    results["verifier"] = verifier
     print_comparison_examples(results, eval_config.num_examples_to_print)
     create_evaluation_report(results, os.path.join(output_dir, "evaluation_report.json"))
 
@@ -1251,8 +1238,6 @@ def main():
                         help="LoRA learning rate.")
     parser.add_argument("--kl_coef", type=float, default=None,
                         help="Weight of the KL-to-reference penalty (0 = off; >0 anchors the policy).")
-    parser.add_argument("--verifier", choices=["conservative", "historical"], default="conservative",
-                        help="Scoring rule for both training rewards and evaluation.")
     parser.add_argument("--skip_train", action="store_true",
                         help="Skip training and evaluate (loads saved adapter if present).")
     args = parser.parse_args()
@@ -1270,7 +1255,6 @@ def main():
         learning_rate=args.learning_rate,
         kl_coef=args.kl_coef,
         skip_train=args.skip_train,
-        verifier=args.verifier,
     )
 
 

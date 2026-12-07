@@ -30,7 +30,7 @@ The [fixtures](score_financial_answer.py) check how the scorer handles signed am
 python grpo_rlvr_finqa_full_pipeline.py --data_path FinQA_dataset --model_name Qwen/Qwen2.5-1.5B-Instruct --output_dir runs/finqa
 ```
 
-This command chooses the 1.5B Instruct model explicitly. The script’s default is 3B. It writes `runs/finqa/lora_adapter.pt` and `evaluation_report.json`. The default verifier uses the final answer and unit evidence. To use the scoring convention behind the chapter’s original table, select `--verifier historical`. Model size and verifier alone do not reproduce the historical training budget. [Training driver](grpo_rlvr_finqa_full_pipeline.py)
+This command chooses the 1.5B Instruct model explicitly. The script’s default is 3B. It writes `runs/finqa/lora_adapter.pt` and `evaluation_report.json`. Training uses the chapter’s original scoring rule. The paired evaluator below also scores saved answers with the unit-aware verifier. [Training driver](grpo_rlvr_finqa_full_pipeline.py)
 
 To compare the same base model with the saved adapter on the same questions, run the following command after training. If you bring your own adapter, supply its matching base model and adapter file.
 

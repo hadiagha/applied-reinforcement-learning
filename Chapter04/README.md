@@ -23,4 +23,4 @@ python -m ipykernel install --sys-prefix --name arl-ch04
 jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch04 --ExecutePreprocessor.timeout=-1 --output-dir=runs resource_allocation_problem.ipynb
 ```
 
-Open the executed notebook in `runs/`. Follow the initial allocation with 12 budget units through the example. The improvement loop stops when the actions stabilize. The final check solves the value of repeated inaction separately and checks the actions before the simulation. The shelf example in the manuscript is a separate hand calculation. [Project notebook](resource_allocation_problem.ipynb)
+Open the executed notebook in `runs/`. Follow the initial allocation with 12 budget units through the example. The loop checks both the actions and the change in their values after each sweep, up to its iteration limit. The shelf example in the manuscript is a separate hand calculation. [Project notebook](resource_allocation_problem.ipynb)

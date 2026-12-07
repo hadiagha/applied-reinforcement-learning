@@ -121,7 +121,8 @@ class PPOConfig:
     
     # Generation
     max_new_tokens: int = 1024
-    # PPO collects from the unfiltered policy at unit temperature.
+    temperature: float = 0.7
+    top_p: float = 0.9
     
     # Training
     max_grad_norm: float = 0.5
@@ -178,18 +179,38 @@ class MedicalSFTDataset(Dataset):
         
         # Format as conversation
         prompt = self._format_prompt(item["query"])
-        # Tokenize each side explicitly so a boundary merge cannot mask an answer token.
-        prompt_ids = self.tokenizer.encode(prompt, add_special_tokens=False)[: self.max_length - 2]
-        response = self.tokenizer.encode(item["response"], add_special_tokens=False)
-        response = response[: self.max_length - len(prompt_ids) - 1] + [self.tokenizer.eos_token_id]
-        ids = prompt_ids + response
-        pad = self.max_length - len(ids)
+        full_text = prompt + item["response"] + self.tokenizer.eos_token
+        
+        # Tokenize
+        encodings = self.tokenizer(
+            full_text,
+            truncation=True,
+            max_length=self.max_length,
+            padding="max_length",
+            return_tensors="pt",
+        )
+        
+        # Create labels (mask prompt tokens with -100)
+        prompt_encodings = self.tokenizer(
+            prompt,
+            truncation=True,
+            max_length=self.max_length,
+            return_tensors="pt",
+        )
+        prompt_ids = prompt_encodings["input_ids"][0]
+        matches = prompt_ids == encodings["input_ids"][0, :len(prompt_ids)]
+        prompt_length = matches.int().cumprod(0).sum().item()
+        
+        labels = encodings["input_ids"].clone()
+        labels[0, :prompt_length] = -100  # Mask prompt
+        labels[encodings["attention_mask"] == 0] = -100  # Mask padding
+        
         return {
-            "input_ids": torch.tensor(ids + [self.tokenizer.pad_token_id] * pad),
-            "attention_mask": torch.tensor([1] * len(ids) + [0] * pad),
-            "labels": torch.tensor([-100] * len(prompt_ids) + response + [-100] * pad),
+            "input_ids": encodings["input_ids"].squeeze(0),
+            "attention_mask": encodings["attention_mask"].squeeze(0),
+            "labels": labels.squeeze(0),
         }
-
+    
     def _format_prompt(self, query: str) -> str:
         """Format the query as a chat prompt."""
         return (
@@ -1099,10 +1120,9 @@ class RolloutSample:
     attention_mask: torch.Tensor
     log_probs: torch.Tensor
     reward: float
-    value: torch.Tensor
-    advantage: torch.Tensor
-    return_val: torch.Tensor
-    sampled_kl: torch.Tensor
+    value: float
+    advantage: float = 0.0
+    return_val: float = 0.0
 
 
 class ValueHead(nn.Module):
@@ -1141,6 +1161,7 @@ class PolicyWithValueHead(nn.Module):
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor,
         return_values: bool = False,
+        value_positions: Optional[torch.Tensor] = None,
     ):
         """Forward pass through policy and optionally value head."""
         outputs = self.base_model(
@@ -1150,7 +1171,15 @@ class PolicyWithValueHead(nn.Module):
         )
         
         if return_values:
-            values = self.value_head(outputs.hidden_states[-1])
+            # Read the prompt state when the complete response is treated as one action.
+            hidden_states = outputs.hidden_states[-1]
+            batch_size = input_ids.shape[0]
+            seq_lengths = attention_mask.sum(dim=1) - 1 if value_positions is None else value_positions
+            last_hidden = hidden_states[
+                torch.arange(batch_size, device=input_ids.device),
+                seq_lengths,
+            ]
+            values = self.value_head(last_hidden)
             return outputs.logits, values
         
         return outputs.logits
@@ -1424,8 +1453,8 @@ class PPOTrainer:
         
         # Move models to device
         self.policy.to(self.device)
-        self.ref_model.to(self.device)
-        self.reward_model.to(self.device)
+        self.ref_model.to(self.device).eval()
+        self.reward_model.to(self.device).eval()
         
         # Freeze reference model
         for param in self.ref_model.parameters():
@@ -1457,94 +1486,389 @@ class PPOTrainer:
             "entropy": [],
         }
         
-    @staticmethod
-    def _token_scores(logits, ids):
-        """Log probability of the observed next token at every prefix."""
-        return -F.cross_entropy(
-            logits[:, :-1].float().transpose(1, 2), ids[:, 1:], reduction="none"
-        )
-
-    @torch.no_grad()
-    def generate_rollouts(self, queries):
+    def generate_rollouts(
+        self,
+        queries: List[str],
+    ) -> List[RolloutSample]:
+        """
+        Generate responses for queries and compute rewards.
+        
+        Args:
+            queries: List of patient queries
+            
+        Returns:
+            List of RolloutSample objects
+        """
         self.policy.eval()
-        self.ref_model.eval()
-        self.reward_model.eval()
         samples = []
-        for query in queries:
-            prompt = self.tokenizer(format_prompt(query), return_tensors="pt",
-                                    truncation=True, max_length=self.model_config.max_length // 2).to(self.device)
-            query_ids = prompt["input_ids"]
-            # Sample from the same unfiltered distribution used in the PPO ratio.
-            ids = self.policy.generate(**prompt, max_new_tokens=self.config.max_new_tokens,
-                                       do_sample=True, temperature=1.0, top_k=0, top_p=1.0,
-                                       repetition_penalty=1.0, pad_token_id=self.tokenizer.pad_token_id)
-            start = query_ids.shape[1] - 1
-            response = ids[:, start+1:]
-            if response.shape[1] == 0:
-                raise ValueError("Generation produced no response tokens")
-            mask = torch.ones_like(ids)
-            logits, values = self.policy(ids, mask, return_values=True)
-            old = self._token_scores(logits, ids)[:, start:]
-            del logits
-            values = values[:, start:-1].float()
-            ref = self._token_scores(self.ref_model(ids, attention_mask=mask).logits, ids)[:, start:]
-            kl = old - ref
-            text = self.tokenizer.decode(response[0], skip_special_tokens=True)
-            terminal = self.reward_model(ids, mask).item() + compute_language_reward(text) + compute_safety_keyword_reward(text)
-            terminal = max(-10.0, min(10.0, terminal))
-            rewards = -self.kl_coef * kl
-            rewards[:, -1] += terminal
-            dones = torch.zeros_like(rewards)
-            dones[:, -1] = 1
-            adv, returns = compute_gae(rewards, values, torch.zeros_like(values), dones,
-                                       self.config.gamma, self.config.gae_lambda)
-            samples.append(RolloutSample(query, query_ids.cpu(), response.cpu(), ids.cpu(), mask.cpu(),
-                                         old[0].cpu(), terminal, values[0].cpu(), adv[0].cpu(),
-                                         returns[0].cpu(), kl[0].cpu()))
+        
+        for qi, query in enumerate(queries):
+            print(f"    Generating rollout {qi+1}/{len(queries)}...", end="\r")
+            # Format prompt
+            prompt = format_prompt(query)
+            
+            # Tokenize
+            prompt_encodings = self.tokenizer(
+                prompt,
+                return_tensors="pt",
+                truncation=True,
+                max_length=self.model_config.max_length // 2,
+            ).to(self.device)
+            
+            query_ids = prompt_encodings["input_ids"]
+            
+            # Generate response
+            with torch.no_grad():
+                # Check for NaN in model parameters before generation
+                has_nan = any(
+                    torch.isnan(p).any() for p in self.policy.parameters() if p is not None
+                )
+                if has_nan:
+                    print("\n  WARNING: NaN detected in policy parameters, skipping rollout")
+                    continue
+                
+                output_ids = self.policy.generate(
+                    input_ids=query_ids,
+                    attention_mask=prompt_encodings["attention_mask"],
+                    max_new_tokens=self.config.max_new_tokens,
+                    temperature=self.config.temperature,
+                    top_p=self.config.top_p,
+                    do_sample=True,
+                    pad_token_id=self.tokenizer.pad_token_id,
+                )
+            
+            # Extract response tokens (everything after prompt)
+            response_ids = output_ids[:, query_ids.shape[1]:]
+            full_ids = output_ids
+            
+            # Create attention mask
+            attention_mask = torch.ones_like(full_ids)
+            
+            # Compute log probabilities under current policy
+            with torch.no_grad():
+                logits = self.policy(full_ids, attention_mask)
+                
+                # Safety check: skip if logits contain NaN
+                if torch.isnan(logits).any() or torch.isinf(logits).any():
+                    print("\n  WARNING: NaN/Inf in logits, skipping this rollout")
+                    continue
+                
+                start = query_ids.size(1) - 1
+                log_probs = self._compute_log_probs(logits[:, start:], full_ids[:, start:])
+                
+                # Get value estimate
+                _, values = self.policy(query_ids, prompt_encodings["attention_mask"], return_values=True)
+                value = values.item()
+            
+            # Compute reward from reward model
+            with torch.no_grad():
+                reward = self.reward_model(full_ids, attention_mask).item()
+            
+            # Reward shaping: decode response and add structured bonuses
+            # This gives PPO an explicit signal for language compliance and safety
+            response_text = self.tokenizer.decode(
+                response_ids[0], skip_special_tokens=True
+            )
+            lang_bonus = compute_language_reward(response_text)
+            safety_bonus = compute_safety_keyword_reward(response_text)
+            shaped_reward = reward + lang_bonus + safety_bonus
+            
+            # Compute KL penalty
+            with torch.no_grad():
+                ref_logits = self.ref_model(full_ids, attention_mask=attention_mask).logits
+                ref_log_probs = self._compute_log_probs(ref_logits[:, start:], full_ids[:, start:])
+                kl_div = (log_probs - ref_log_probs).mean().item()
+            
+            # Apply KL penalty to shaped reward and clip to prevent extreme values
+            reward_with_kl = shaped_reward - self.kl_coef * kl_div
+            reward_with_kl = max(-10.0, min(10.0, reward_with_kl))
+            
+            sample = RolloutSample(
+                query=query,
+                query_ids=query_ids.cpu(),
+                response_ids=response_ids.cpu(),
+                full_ids=full_ids.cpu(),
+                attention_mask=attention_mask.cpu(),
+                log_probs=log_probs.cpu(),
+                reward=reward_with_kl,
+                value=value,
+            )
+            samples.append(sample)
+        
         return samples
+    
+    def _compute_log_probs(
+        self,
+        logits: torch.Tensor,
+        input_ids: torch.Tensor,
+        response_mask: Optional[torch.Tensor] = None,
+    ) -> torch.Tensor:
+        """Compute log probabilities of tokens under the model."""
+        # Shift logits and labels for next-token prediction
+        shift_logits = logits[:, :-1, :].contiguous()
+        shift_labels = input_ids[:, 1:].contiguous()
+        
+        if response_mask is None:
+            response_mask = torch.ones_like(shift_labels, dtype=torch.bool)
 
-    def ppo_update(self, samples):
-        # Right padding is used only for the forward pass. Select the response slots
-        # by their positions, including a real EOS even when EOS is also the pad ID.
-        pad = torch.nn.utils.rnn.pad_sequence
-        ids = pad([s.full_ids[0] for s in samples], batch_first=True,
-                  padding_value=self.tokenizer.pad_token_id).to(self.device)
-        attention = pad([s.attention_mask[0] for s in samples], batch_first=True).to(self.device)
-        prompt_lengths = torch.tensor([s.query_ids.shape[1] for s in samples], device=self.device)
-        positions = torch.arange(1, ids.size(1), device=self.device)
-        active = attention[:, 1:].bool() & (positions[None, :] >= prompt_lengths[:, None])
-        def stack(field):
-            return torch.cat([getattr(s,field) for s in samples]).to(self.device)
-        old, adv, returns, old_values = map(stack, ("log_probs","advantage","return_val","value"))
-        stats = []
-        self.policy.eval()  # keep dropout off while differentiating the rollout policy
-        for _ in range(self.config.ppo_epochs):
-            logits, values = self.policy(ids, attention, return_values=True)
-            predicted = values[:, :-1][active].float()
-            response_logits = logits[:, :-1][active].float()
-            log_dist = F.log_softmax(response_logits, dim=-1)
-            new = log_dist.gather(1,ids[:, 1:][active].unsqueeze(1)).squeeze(1)
-            assert new.shape == old.shape == adv.shape == returns.shape == predicted.shape
-            ratio = (new-old).exp()
-            clipped = ratio.clamp(1-self.config.clip_epsilon, 1+self.config.clip_epsilon)
-            policy_loss = -torch.minimum(ratio*adv, clipped*adv).mean()
-            value_clipped = old_values + (predicted-old_values).clamp(-self.config.value_clip_epsilon,self.config.value_clip_epsilon)
-            value_loss = 0.5*torch.maximum((predicted-returns).square(),(value_clipped-returns).square()).mean()
-            entropy = -(log_dist.exp()*log_dist).sum(-1).mean()
-            loss = policy_loss + self.config.value_loss_coef*value_loss - self.config.entropy_coef*entropy
-            if not torch.isfinite(loss):
-                raise FloatingPointError("Nonfinite response-token PPO loss")
+        # Compute log softmax
+        log_probs = F.log_softmax(shift_logits, dim=-1)
+        
+        # Gather log probs for actual tokens
+        token_log_probs = log_probs.gather(
+            dim=-1,
+            index=shift_labels.unsqueeze(-1),
+        ).squeeze(-1)
+        
+        # Mean over generated tokens for each response.
+        total = token_log_probs.masked_fill(~response_mask, 0).sum(dim=-1)
+        return total / response_mask.sum(dim=-1)
+
+    def ppo_update(self, samples: List[RolloutSample]) -> Dict[str, float]:
+        """
+        Perform a PPO update on a batch of samples.
+        
+        PPO (Proximal Policy Optimization) is a policy gradient method that:
+        1. Collects trajectories using the current policy
+        2. Computes advantages (how much better actions were than expected)
+        3. Updates the policy while staying close to the old policy (trust region)
+        
+        The key insight of PPO is the CLIPPED SURROGATE OBJECTIVE:
+        - We want to improve the policy, but not change it too drastically
+        - Large policy changes can destabilize training
+        - The clip prevents the ratio π_new/π_old from going too far from 1
+        
+        Args:
+            samples: List of rollout samples from generate_rollouts()
+            
+        Returns:
+            Dictionary of training statistics
+        """
+        self.policy.eval()  # Match rollout dropout settings while computing gradients.
+        
+        # ================================================================
+        # STEP 1: Prepare batch data from rollout samples
+        # Pad variable-length sequences to the same length for batching
+        # ================================================================
+        max_len = max(s.full_ids.squeeze(0).shape[0] for s in samples)
+        pad_id = self.tokenizer.pad_token_id
+        
+        padded_ids = []
+        padded_masks = []
+        for s in samples:
+            ids = s.full_ids.squeeze(0)
+            mask = s.attention_mask.squeeze(0)
+            pad_len = max_len - ids.shape[0]
+            if pad_len > 0:
+                ids = F.pad(ids, (0, pad_len), value=pad_id)
+                mask = F.pad(mask, (0, pad_len), value=0)
+            padded_ids.append(ids)
+            padded_masks.append(mask)
+        
+        full_ids = torch.stack(padded_ids).to(self.device)
+        attention_mask = torch.stack(padded_masks).to(self.device)
+        prompt_lengths = torch.tensor([s.query_ids.size(1) for s in samples], device=self.device)
+        positions = torch.arange(1, full_ids.size(1), device=self.device)
+        response_mask = attention_mask[:, 1:].bool() & (positions >= prompt_lengths[:, None])
+        old_log_probs = torch.cat([s.log_probs for s in samples]).to(self.device)
+        rewards = torch.tensor([s.reward for s in samples], device=self.device)
+        old_values = torch.tensor([s.value for s in samples], device=self.device)
+
+        # ================================================================
+        # STEP 2: Use pre-computed advantages (normalized over full rollout batch)
+        # Advantage = "How much better was this action than expected?"
+        # A > 0: Action was better than average -> increase probability
+        # A < 0: Action was worse than average -> decrease probability
+        #
+        # Advantages are pre-normalized over ALL rollout samples (not just
+        # this mini-batch), which gives much more stable gradient estimates
+        # ================================================================
+        advantages = torch.tensor([s.advantage for s in samples], device=self.device)
+        returns = torch.tensor([s.return_val for s in samples], device=self.device)
+        
+        total_policy_loss = 0.0
+        total_value_loss = 0.0
+        total_entropy = 0.0
+        num_clipped = 0
+        total_samples = 0
+        
+        # ================================================================
+        # STEP 3: Multiple PPO epochs over the same batch
+        # Unlike vanilla policy gradient (which uses data once), PPO can
+        # reuse the same batch multiple times because the clipping prevents
+        # the policy from changing too much
+        # ================================================================
+        for ppo_epoch in range(self.config.ppo_epochs):
+            # Forward pass through current policy with autocast for stability
+            use_amp = self.device == "cuda" and self.model_config.dtype != torch.float32
+            with torch.autocast(device_type="cuda", dtype=self.model_config.dtype, enabled=use_amp):
+                logits, values = self.policy(full_ids, attention_mask, return_values=True,
+                                            value_positions=prompt_lengths - 1)
+            
+            # Compute log probabilities under CURRENT policy
+            new_log_probs = self._compute_log_probs(logits, full_ids, response_mask)
+            
+            # ============================================================
+            # STEP 4: Compute the probability ratio
+            # ratio = π_new(a|s) / π_old(a|s)
+            # 
+            # Using log probabilities: ratio = exp(log π_new - log π_old)
+            # 
+            # Interpretation:
+            # - ratio > 1: New policy is MORE likely to take this action
+            # - ratio < 1: New policy is LESS likely to take this action
+            # - ratio = 1: Policy hasn't changed for this action
+            # ============================================================
+            ratio = torch.exp(new_log_probs - old_log_probs)
+            
+            # ============================================================
+            # STEP 5: Compute the CLIPPED SURROGATE OBJECTIVE
+            # 
+            # The unclipped objective: L = ratio * advantage
+            # - If advantage > 0 and ratio > 1: Good! We're increasing
+            #   probability of good actions
+            # - If advantage < 0 and ratio < 1: Good! We're decreasing
+            #   probability of bad actions
+            # 
+            # The PROBLEM: ratio can become very large, causing instability
+            # 
+            # PPO's SOLUTION: Clip the ratio to [1-ε, 1+ε]
+            # This creates a "trust region" - we don't let the policy
+            # change too much in a single update
+            # ============================================================
+            
+            # Unclipped surrogate: ratio * advantage
+            surr1 = ratio * advantages
+            
+            # Clipped surrogate: clip(ratio, 1-ε, 1+ε) * advantage
+            ratio_clipped = torch.clamp(
+                ratio,
+                1.0 - self.config.clip_epsilon,  # Lower bound (e.g., 0.8)
+                1.0 + self.config.clip_epsilon,  # Upper bound (e.g., 1.2)
+            )
+            surr2 = ratio_clipped * advantages
+            
+            # Take the MINIMUM of clipped and unclipped
+            # This is pessimistic: we only get credit for improvements
+            # that don't require large policy changes
+            policy_loss = -torch.min(surr1, surr2).mean()
+            
+            # Track how often clipping is active (for monitoring)
+            with torch.no_grad():
+                clipped = (ratio < 1.0 - self.config.clip_epsilon) | \
+                          (ratio > 1.0 + self.config.clip_epsilon)
+                num_clipped += clipped.sum().item()
+                total_samples += ratio.numel()
+            
+            # ============================================================
+            # STEP 6: Compute entropy bonus
+            # 
+            # Entropy measures how "spread out" the probability distribution is
+            # High entropy = exploring many actions
+            # Low entropy = converging to deterministic policy
+            # 
+            # We ADD entropy to the objective (subtract from loss) to
+            # encourage exploration and prevent premature convergence
+            # ============================================================
+            probs = F.softmax(logits[:, :-1][response_mask].float(), dim=-1)
+            entropy = -(probs * torch.log(probs + 1e-8)).sum(dim=-1).mean()
+            
+            # ============================================================
+            # STEP 7: Compute value loss (for the critic)
+            # 
+            # The value function V(s) estimates expected future reward
+            # We train it to minimize MSE: (V(s) - actual_return)²
+            # 
+            # We also clip the value function update to prevent large changes
+            # ============================================================
+            value_pred_clipped = old_values + torch.clamp(
+                values - old_values,
+                -self.config.value_clip_epsilon,
+                self.config.value_clip_epsilon,
+            )
+            value_loss_unclipped = (values - returns) ** 2
+            value_loss_clipped = (value_pred_clipped - returns) ** 2
+            value_loss = 0.5 * torch.max(value_loss_unclipped, value_loss_clipped).mean()
+            
+            # ============================================================
+            # STEP 8: Combine losses
+            # 
+            # Total loss = policy_loss + c1 * value_loss - c2 * entropy
+            # 
+            # - policy_loss: Make good actions more likely
+            # - value_loss: Improve value estimates (helps compute advantages)
+            # - entropy: Encourage exploration (negative because we maximize it)
+            # ============================================================
+            loss = (
+                policy_loss
+                + self.config.value_loss_coef * value_loss
+                - self.config.entropy_coef * entropy
+            )
+            
+            # ============================================================
+            # STEP 9: Gradient update with clipping
+            # ============================================================
             self.optimizer.zero_grad()
             loss.backward()
-            torch.nn.utils.clip_grad_norm_(self.policy.parameters(), self.config.max_grad_norm)
+            
+            # Gradient clipping prevents exploding gradients
+            torch.nn.utils.clip_grad_norm_(
+                self.policy.parameters(),
+                self.config.max_grad_norm,
+            )
             self.optimizer.step()
-            stats.append([policy_loss.item(), value_loss.item(), entropy.item(),
-                          (ratio != clipped).float().mean().item()])
-        result = dict(zip(("policy_loss","value_loss","entropy","clip_fraction"), np.mean(stats, axis=0).tolist()))
-        result.update(mean_reward=float(np.mean([s.reward for s in samples])),
-                      kl_div=stack("sampled_kl").mean().item())
-        return result
+            
+            total_policy_loss += policy_loss.item()
+            total_value_loss += value_loss.item()
+            total_entropy += entropy.item()
+        
+        # ================================================================
+        # STEP 10: Compute KL divergence from reference model
+        # 
+        # In RLHF, we add a KL penalty to prevent the model from
+        # drifting too far from the original (SFT) model
+        # 
+        # This is crucial because:
+        # - The reward model might have blind spots
+        # - We want to preserve the model's general capabilities
+        # - Prevents "reward hacking" where model exploits RM weaknesses
+        # ================================================================
+        with torch.no_grad():
+            new_logits = self.policy(full_ids, attention_mask)
+            new_log_probs = self._compute_log_probs(new_logits, full_ids, response_mask)
+            ref_logits = self.ref_model(full_ids, attention_mask=attention_mask).logits
+            ref_log_probs = self._compute_log_probs(ref_logits, full_ids, response_mask)
+            
+            # KL(π_new || π_ref) ≈ E[log π_new - log π_ref]
+            kl_div = (new_log_probs - ref_log_probs).mean().item()
+        
+        # ================================================================
+        # STEP 11: Adaptive KL penalty coefficient
+        # 
+        # If KL is too high: increase penalty to slow down updates
+        # If KL is too low: decrease penalty to allow faster learning
+        # 
+        # This is like an automatic learning rate adjustment
+        # ================================================================
+        if kl_div > self.config.target_kl * 1.5:
+            self.kl_coef *= 1.2  # KL too high, increase penalty
+        elif kl_div < self.config.target_kl / 1.5:
+            self.kl_coef /= 1.2  # KL too low, decrease penalty
 
+        # Clamp KL coefficient to prevent runaway growth or collapse
+        self.kl_coef = max(self.config.min_kl_coef, min(self.config.max_kl_coef, self.kl_coef))
+        
+        clip_fraction = num_clipped / total_samples if total_samples > 0 else 0
+        
+        return {
+            "policy_loss": total_policy_loss / self.config.ppo_epochs,
+            "value_loss": total_value_loss / self.config.ppo_epochs,
+            "entropy": total_entropy / self.config.ppo_epochs,
+            "kl_div": kl_div,
+            "mean_reward": rewards.mean().item(),
+            "clip_fraction": clip_fraction,  # How often clipping was active
+        }
+    
     def train(
         self,
         train_queries: List[str],
@@ -1588,21 +1912,23 @@ class PPOTrainer:
                 samples = self.generate_rollouts(batch)
                 all_samples.extend(samples)
             
-            if not all_samples:
-                raise RuntimeError("The PPO iteration produced no rollouts")
-            advantages = torch.cat([sample.advantage for sample in all_samples])
-            for sample in all_samples:
-                sample.advantage = (sample.advantage - advantages.mean()) / (advantages.std(unbiased=False) + 1e-8)
-            sampled_kl = torch.cat([sample.sampled_kl for sample in all_samples]).mean().item()
-            if sampled_kl > self.config.target_kl * 1.5:
-                self.kl_coef *= 1.2
-            elif sampled_kl < self.config.target_kl / 1.5:
-                self.kl_coef /= 1.2
-            self.kl_coef = max(self.config.min_kl_coef, min(self.config.max_kl_coef, self.kl_coef))
+            # Pre-compute normalized advantages over ALL rollout samples
+            # This is much more stable than normalizing per mini-batch (e.g., 4 samples)
+            if len(all_samples) >= 2:
+                rewards_t = torch.tensor([s.reward for s in all_samples])
+                values_t = torch.tensor([s.value for s in all_samples])
+                advantages_t = rewards_t - values_t
+                advantages_t = (advantages_t - advantages_t.mean()) / (advantages_t.std() + 1e-8)
+                returns_t = rewards_t
+                for si, s in enumerate(all_samples):
+                    s.advantage = advantages_t[si].item()
+                    s.return_val = returns_t[si].item()
 
             # PPO update in mini-batches (GPU memory friendly)
             for i in range(0, len(all_samples), self.config.batch_size):
                 batch_samples = all_samples[i:i + self.config.batch_size]
+                if len(batch_samples) < 2:
+                    continue
 
                 stats = self.ppo_update(batch_samples)
 
@@ -1625,7 +1951,8 @@ class PPOTrainer:
                     self._save_model(output_dir)
                     print(f"  New best model saved!")
         
-        self._save_model(output_dir)
+        if best_reward == float("-inf"):
+            self._save_model(output_dir)
         print(f"\nPPO Training completed!")
         print(f"  Best mean reward: {best_reward:.4f}")
         
