@@ -30,9 +30,9 @@ Whether you are a data scientist, ML engineer, operations researcher, or softwar
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 1 | When does a decision call for reinforcement learning? | — |
+| 1 | Real-world decision-making with Reinforcement Learning | — |
 | 2 | Modeling factory production as a Markov decision process | [Chapter 2](Chapter02/) |
-| 3 | Building environments for picking, pricing and packing | [Chapter 3](Chapter03/) |
+| 3 | Building custom environments for picking, pricing and packing | [Chapter 3](Chapter03/) |
 
 ### Part 2: Reinforcement Learning for Business Optimization
 
