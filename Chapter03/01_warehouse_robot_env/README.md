@@ -1,5 +1,7 @@
 # 🤖 Warehouse order picking environment
 
+For the tested Python version, required libraries and notebook kernel, follow the [Chapter 3 setup](../README.md). Then run the commands below from this case folder.
+
 Imagine a warehouse where a robot is tasked with collecting a set of items for a customer order. The robot must navigate the warehouse floor, which might have obstacles like shelves or support columns, pick up all the items on its list, and then return to a depot station for packing and shipping. The goal is to complete this task as quickly and efficiently as possible.
 
 ## 📖 The Foundation Story
@@ -118,7 +120,7 @@ def test_mission_completion():
     """Validate success detection when all conditions are met"""
 ```
 
-## 🎯 **Demonstration Layer: Evolution Notebook** (`robot_evolution_simple.ipynb`)
+## 🎯 **Demonstration Layer: Evolution Notebook** (`robot_evolution.ipynb`)
 *Where the environment proves its worth*
 
 With our environment validated and ready, the notebook demonstrates its power by showcasing the dramatic difference between intelligent and unintelligent behavior.
@@ -175,7 +177,7 @@ The notebook proves that our environment successfully:
 
 ### Prerequisites
 ```bash
-pip install numpy matplotlib pytest jupyter
+python -m pip install -r ../requirements.txt
 ```
 
 ### The Complete Journey
@@ -194,7 +196,7 @@ Execute our comprehensive test suite. Green checkmarks confirm that every aspect
 
 **Step 3: Witness Intelligence Emerge**
 ```bash
-jupyter notebook robot_evolution_simple.ipynb
+jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch03 --ExecutePreprocessor.timeout=-1 --output-dir=runs robot_evolution.ipynb
 ```
 Open the demonstration notebook to see the dramatic transformation from random to intelligent behavior using the validated environment.
 
@@ -268,7 +270,7 @@ Our environment implements core RL concepts:
 |-----------|---------|-------------|
 | **Environment** | Core warehouse simulation | `python 01_robot_warehouse_env.py` |
 | **Tests** | Validation and verification | `python test_integration.py` |
-| **Notebook** | Interactive demonstration | `jupyter notebook robot_evolution_simple.ipynb` |
+| **Notebook** | Interactive demonstration | `jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch03 --ExecutePreprocessor.timeout=-1 --output-dir=runs robot_evolution.ipynb` |
 
 **Key Environment Parameters:**
 - `grid_size`: Warehouse dimensions (rows, cols)

@@ -30,33 +30,33 @@ Whether you are a data scientist, ML engineer, operations researcher, or softwar
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 1 | Real-World Decision Making with Reinforcement Learning | — |
-| 2 | Markov Decision Process: Turning Problems into Solvable Models | [Chapter 2](Chapter02/) |
-| 3 | Design Custom Environments for Reinforcement Learning Algorithms | [Chapter 3](Chapter03/) |
+| 1 | When does a decision call for reinforcement learning? | — |
+| 2 | Modeling factory production as a Markov decision process | [Chapter 2](Chapter02/) |
+| 3 | Building environments for picking, pricing and packing | [Chapter 3](Chapter03/) |
 
 ### Part 2: Reinforcement Learning for Business Optimization
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 4 | Perfect Knowledge, Optimal Policy: Dynamic Programming | [Chapter 4](Chapter04/) |
-| 5 | Contextual Bandit: Optimizing Stochastic One-Step Decisions | [Chapter 5](Chapter05/) |
-| 6 | Tabular Reinforcement Learning | [Chapter 6](Chapter06/) |
-| 7 | Monte Carlo Tree Search: Searching with RL Principles | [Chapter 7](Chapter07/) |
+| 4 | Allocating a project budget with dynamic programming | [Chapter 4](Chapter04/) |
+| 5 | Choosing ads and discounts with bandits | [Chapter 5](Chapter05/) |
+| 6 | Learning when to order fuel with tabular RL | [Chapter 6](Chapter06/) |
+| 7 | Planning delivery routes with Monte Carlo tree search | [Chapter 7](Chapter07/) |
 
 ### Part 3: Deep Reinforcement Learning for Business Optimization
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 8 | Deep Q-Networks for High-Dimensional Data | [Chapter 8](Chapter08/) |
-| 9 | The Calculus of Decisions: Policy Gradient Methods | [Chapter 9](Chapter09/) |
+| 8 | Deep Q-learning in a treatment simulator | [Chapter 8](Chapter08/) |
+| 9 | Controlling data center cooling with policy gradients | [Chapter 9](Chapter09/) |
 
 ### Part 4: Reinforcement Learning for Large Language Models Fine-Tuning
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 10 | Fine-Tuning Large Language Models with PPO | [Chapter 10](Chapter10/) |
-| 11 | Reinforcement Learning with Verifiable Feedback Using GRPO | [Chapter 11](Chapter11/) |
-| 12 | Building Reinforcement Learning Systems: LLM-Guided RL Agent for Portfolio Management | [Chapter 12](Chapter12/) |
+| 10 | Fine-tuning a patient-support chatbot with PPO | [Chapter 10](Chapter10/) |
+| 11 | Training on verifiable financial answers with GRPO | [Chapter 11](Chapter11/) |
+| 12 | Building a portfolio simulator with news signals and RL | [Chapter 12](Chapter12/) |
 
 ---
 
@@ -79,18 +79,32 @@ Throughout the book you will build and solve real-world optimization problems, i
 
 ## Getting Started
 
-### Prerequisites
+The optional [Essential Python for RL in Business notebook](essential_python_for_rl_bussiness.ipynb) moves from inventory records to one working DQN update. The filename matches the published link. Chapter 1 is conceptual. For other examples, use the requirements file and instructions in the chapter folder.
 
-- Python 3.10+
-- Jupyter Notebook
+### Choose an environment
 
-### Installation
+| Where you are starting | Prerequisites |
+|---|---|
+| Chapter 1 | Read the decision examples directly. There is no chapter program or package installation. |
+| Optional Python primer | Python 3.12 (tested with 3.12.10) and a laptop CPU. The notebook uses NumPy, pandas, Matplotlib, scikit-learn, PyTorch and the Jupyter runner. [Pinned libraries](requirements-primer.txt) |
+| Chapters 2–8 | The chapter examples were checked on a Mac with Python 3.13.2. A CPU is sufficient. Start with the chapter README above for its libraries, inputs and first command. |
+| Chapters 9–12 | The Mac checks used Python 3.12.10. Each README separates a local example from longer training and identifies any required model, data, credentials or GPU. |
+
+Start a fresh environment in the folder you are working in. On Windows, create it with `py -3.12 -m venv .venv` (or `-3.13` for Chapters 2–8) and activate it in PowerShell with `.\.venv\Scripts\Activate.ps1`. On a CUDA training machine, check `python -c "import torch; print(torch.cuda.is_available())"` after installing the chapter requirements. The training examples that select CUDA automatically need this check to print `True` to use the GPU.
+
+### Run the optional primer
+
+From the repository root on macOS or Linux, run the following commands.
 
 ```bash
-git clone https://github.com/hadiagha/rl-business-optimization.git
-cd rl-business-optimization
-pip install -r requirements.txt
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-primer.txt
+python -m ipykernel install --sys-prefix --name arl-primer
+jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-primer --ExecutePreprocessor.timeout=-1 --output-dir=runs essential_python_for_rl_bussiness.ipynb
 ```
+
+Open the executed notebook in `runs/`. The last cell checks the online network update, the return from a terminal transition, and the target network’s weight update. For interactive work, open the source in your notebook editor and select the registered kernel.
 
 ---
 

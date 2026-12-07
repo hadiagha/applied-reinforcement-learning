@@ -1,5 +1,7 @@
 # 🚛 3D Trailer Loading Environment
 
+For the tested Python version, required libraries and notebook kernel, follow the [Chapter 3 setup](../README.md). Then run the commands below from this case folder.
+
 **Author**: Hadi Aghazadeh  
 **Publisher**: Manning Publications  
 **Book**: "Reinforcement Learning for Business"  
@@ -81,15 +83,13 @@ ITEM_SEQUENCE = ['SmallBox', 'MedBox', 'LongBox', 'SmallBox', 'MedBox']
 ## 🚀 Quick Start
 
 ### **1. Run the Environment**
-```python
-# Basic usage
+```bash
 python 03_trailer_loading_env.py
 ```
 
 ### **2. Test Different Strategies**
-```python
-# Open the evolution notebook
-trailer_loading_evolution_simple.ipynb
+```bash
+jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch03 --ExecutePreprocessor.timeout=-1 --output-dir=runs trailer_loading_evolution_simple.ipynb
 ```
 
 ### **3. Customize Your Scenario**

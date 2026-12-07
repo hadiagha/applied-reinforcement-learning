@@ -1,4 +1,4 @@
-# Chapter 12 — LLM-Guided Reinforcement Learning for Portfolio Management
+# Building a portfolio simulator with news signals and RL
 
 Code for the capstone chapter of *Applied Reinforcement Learning* (Manning).
 
@@ -42,7 +42,7 @@ else.
 | `rl_w_o_llm_training.py`      | 2   | Trains the PPO portfolio agent with the news block **off** (price/portfolio features only). The first rung of the comparison ladder and a clean RL-only baseline. |
 | `build_signal_dataset.py`     | 3   | Builds and validates the news→signal fine-tuning dataset. Staged, resumable pipeline: `collect → snapshot → curate → naive → label → clean → build → stats`. The `label` stage calls the DeepSeek "oracle." |
 | `finetune_signal_extractor.py`| 4   | Fine-tunes a small instruct LLM (LoRA + SFT, loss masked to the JSON tokens) to emit valid signal JSON, then evaluates base-vs-fine-tuned on the held-out test set. |
-| `rl_llm_integration.py`       | 5-6 | Wires the signal extractor into the environment and runs the final 5-mode comparison (heuristic / rl_no_news / rl_naive / rl_base_llm / rl_finetuned). Also contains the signal-driven market generator. |
+| `rl_llm_integration.py`       | 5-6 | Wires the signal extractor into the environment and runs the six-portfolio comparison (buy-and-hold SPY, equal weight, and four PPO agents). Also contains the signal-driven market generator. |
 
 Import graph (so you know what depends on what):
 
@@ -60,48 +60,46 @@ Keep all files in the same directory so the cross-imports resolve.
 
 ---
 
-## Requirements
+## Prerequisites and installation
+
+Familiarity with portfolio returns, PPO and LoRA. The environment demo and the two self-tests run on a CPU with synthetic inputs. For full student training and signal generation, use CUDA-enabled PyTorch, space for base weights and a matching signal dataset and adapter. Keep the five Python scripts together for their local imports.
+
+NumPy and PyTorch run the market and policies, Matplotlib draws results, and Transformers, tqdm and Jinja2 support the signal model and tokenizer. The versions are pinned in [requirements.txt](requirements.txt).
+
+The examples were checked with Python 3.12.10. Start in `Chapter12/` and run these commands in a macOS or Linux shell.
 
 ```bash
-python -m venv .venv && source .venv/bin/activate      # optional but recommended
-pip install -r requirements.txt
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
-`requirements.txt` covers Steps 1, 2, 4, 5, 6 (numpy / torch / matplotlib / tqdm /
-transformers). **Step 3 (dataset build) needs two extra packages** that are
-deliberately kept out of the core file, because dataset construction has its own
-lifecycle:
+### Choose the inputs for your run
+
+| What you want to run | What to have ready |
+|---|---|
+| Environment, self-tests or price-only PPO | Installed chapter requirements. The scripts generate the market locally. |
+| Collect fresh news and label it | Internet access. Install `datasets` for the Hugging Face sources and `openai` and `httpx` for the teacher client. Set `DEEPSEEK_API_KEY` in your environment before the paid `label` stage. |
+| Train the student | `train.jsonl` and `test.jsonl` in the dataset directory. The driver downloads Qwen2.5-1.5B-Instruct on first use, or accepts a local path via `--model_name`. |
+| Generate the signal cache | Dated `clean.jsonl`, matching `naive_labels.jsonl`, the same base model and the Step 4 `lora_adapter.pt` in its adapter directory. |
+| Train from an existing cache | Keep the matching `market_and_signals.npz` and `timeline_meta.json` together in the integration output directory. The `train` stage reads both. |
+
+Install the optional collection and labeling libraries only if you intend to run those stages.
 
 ```bash
-pip install datasets openai
+python -m pip install datasets openai httpx
 ```
-
-**GPU.** Steps 1–2 run fine on a laptop CPU in a few minutes. Steps 4–6 fine-tune and
-run a small LLM (`Qwen/Qwen2.5-1.5B-Instruct` by default) and want an NVIDIA GPU
-(24–48 GB is plenty; the code auto-detects the GPU and uses bf16 when available, and
-falls back to CPU if you shrink the model). See `RUNNING_ON_CLOUD_GPU.md` in the book
-repo for a step-by-step cloud-GPU walkthrough.
-
-**DeepSeek API key** (only for Step 3's `label` stage). The oracle labels are produced
-by the DeepSeek API:
-
-```bash
-export DEEPSEEK_API_KEY=sk-...        # your key
-```
-
-The labeling stage costs real money, so it is **resumable** and can be **piloted** on a
-handful of examples first (`--pilot 20`).
-
----
 
 ## How to run
 
-Every script takes `--help`. The commands below use each script's defaults; the exact
+Every script takes `--help`. The examples below use each script's defaults. The exact
 hyperparameters used in the chapter are in the book text.
 
 ### Step 1 — sanity-check the environment
 ```bash
-python ch12_trading_env.py --use_news        # builds a synthetic market and prints a state
+python ch12_trading_env.py --use_news
+python build_signal_dataset.py selftest --data_dir runs/signal-selftest
+python finetune_signal_extractor.py --selftest
 ```
 
 ### Step 2 — train the RL-only agent (no LLM)
@@ -112,7 +110,7 @@ Trains PPO on the earlier part of the price history and evaluates on the later, 
 part (chronological split, no look-ahead). Writes metrics and plots to `--output_dir`.
 
 ### Step 3 — build the fine-tuning dataset
-Run the whole pipeline (needs `DEEPSEEK_API_KEY`):
+To create new teacher labels, try the pilot first. The full command can make many billable API requests.
 ```bash
 python build_signal_dataset.py all --data_dir ./signal_dataset --pilot 20   # cheap pilot first
 python build_signal_dataset.py all --data_dir ./signal_dataset              # full run
@@ -141,7 +139,7 @@ Trains the LoRA adapters and prints a base-vs-fine-tuned report (JSON validity, 
 MAE, directional accuracy). Use `--skip_train` to reload a saved adapter and only
 evaluate, or `--selftest` for offline checks.
 
-### Steps 5–6 — integrate and run the 5-mode comparison
+### Steps 5–6 — compare six portfolios
 ```bash
 python rl_llm_integration.py all \
   --data_dir ./signal_dataset \
@@ -149,7 +147,7 @@ python rl_llm_integration.py all \
   --output_dir ./outputs_integration
 ```
 `signals` generates each mode's signals over the price history; `train` trains and
-evaluates the agents; `all` does both. The final report compares the five modes on
+evaluates the agents; `all` does both. The final report compares the six portfolios on
 Sharpe, annualized return/volatility, max drawdown, and turnover.
 
 ---
@@ -157,9 +155,7 @@ Sharpe, annualized return/volatility, max drawdown, and turnover.
 ## Outputs
 
 Each script writes to its `--output_dir` / `--data_dir`: JSON metrics, per-mode results,
-and matplotlib figures. The chapter's result figures (the comparison ladder, the
-fidelity→performance link, and the risk/return scatter) are generated from the final
-report of Steps 5–6.
+and matplotlib figures. Start with `final_report.json` for the six portfolios and `eval_curves.npz` for equity and allocation curves. The simulator uses teacher signals to help generate returns. Read these results as a test of the signal in that constructed market.
 
 ## Reproducibility & honesty notes
 

@@ -1,5 +1,7 @@
 # 💰 Perishable product dynamic pricing environment
 
+For the tested Python version, required libraries and notebook kernel, follow the [Chapter 3 setup](../README.md). Then run the commands below from this case folder.
+
 Imagine a perishable goods business where every pricing decision impacts your bottom line. You have limited time to sell your inventory before it expires, customer demand fluctuates with price changes, and unsold items become costly losses. This project demonstrates how intelligent pricing strategies emerge from simple business rules, showcasing the evolution from random pricing chaos to systematic revenue optimization.
 
 ## 📖 The Business Story
@@ -119,7 +121,7 @@ def test_unsold_penalty_application():
     """Validate inventory costs applied at episode end"""
 ```
 
-## 🎯 **Strategy Demonstration: Evolution Showcase** (`pricing_evolution_simple.ipynb`)
+## 🎯 **Strategy Demonstration: Evolution Showcase** (`pricing_evolution.ipynb`)
 *Where business intelligence proves its worth*
 
 With our environment validated and ready, the notebook demonstrates its power by showcasing the dramatic difference between random and intelligent pricing strategies.
@@ -175,7 +177,7 @@ The notebook proves that our environment successfully:
 
 ### Prerequisites
 ```bash
-pip install numpy matplotlib pytest jupyter
+python -m pip install -r ../requirements.txt
 ```
 
 ### The Complete Business Journey
@@ -194,7 +196,7 @@ Execute our comprehensive test suite. Green checkmarks confirm that every aspect
 
 **Step 3: Witness Business Intelligence**
 ```bash
-jupyter notebook pricing_evolution_simple.ipynb
+jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch03 --ExecutePreprocessor.timeout=-1 --output-dir=runs pricing_evolution.ipynb
 ```
 Open the strategy demonstration notebook to see the dramatic transformation from random to intelligent pricing using the validated environment.
 
@@ -277,7 +279,7 @@ Our environment implements core business concepts:
 |-----------|------------------|-------------|
 | **Environment** | Core business simulation | `python 02_dynamic_pricing_env.py` |
 | **Tests** | Business logic validation | `python test_dynamic_pricing_integration.py` |
-| **Notebook** | Strategy demonstration | `jupyter notebook pricing_evolution_simple.ipynb` |
+| **Notebook** | Strategy demonstration | `jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch03 --ExecutePreprocessor.timeout=-1 --output-dir=runs pricing_evolution.ipynb` |
 
 **Key Business Parameters:**
 - `total_time_periods`: Length of selling season

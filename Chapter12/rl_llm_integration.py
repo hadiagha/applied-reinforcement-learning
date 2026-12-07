@@ -478,7 +478,7 @@ def train_rl_mode(cfg: IntegrationConfig, mode: str, prices, volumes,
 
 def print_comparison_table(results: Dict[str, Dict]):
     print("\n" + "=" * 96)
-    print("FINAL COMPARISON -- 5 MODES ON THE HELD-OUT TEST WINDOW")
+    print("FINAL COMPARISON -- 6 MODES ON THE HELD-OUT TEST WINDOW")
     print("=" * 96)
     hdr = (f"{'mode':<22}{'Sharpe':>8}{'annRet':>9}{'annVol':>9}{'meanRet':>9}"
            f"{'maxDD':>9}{'turnov':>8}{'epRew':>9}{'finVal':>9}")

@@ -277,7 +277,7 @@ class TransformerPolicyValue(nn.Module):
         eps = 1e-6
         log_prob_raw = dist.log_prob(raw_actions)
         squash_correction = torch.log(actions.clamp(eps, 1-eps)) + torch.log((1 - actions).clamp(eps, 1-eps))
-        log_probs = (log_prob_raw + squash_correction).sum(dim=[1, 2])
+        log_probs = (log_prob_raw - squash_correction).sum(dim=[1, 2])
         entropy = dist.entropy().sum(dim=[1, 2])
         return actions, log_probs, entropy, values
 
@@ -289,7 +289,7 @@ class TransformerPolicyValue(nn.Module):
         dist = Normal(action_mean, action_std)
         log_prob_raw = dist.log_prob(raw_actions)
         squash_correction = torch.log(actions_clamped) + torch.log(1 - actions_clamped)
-        log_probs = (log_prob_raw + squash_correction).sum(dim=[1, 2])
+        log_probs = (log_prob_raw - squash_correction).sum(dim=[1, 2])
         entropy = dist.entropy().sum(dim=[1, 2])
         return log_probs, entropy, values
 
@@ -431,14 +431,11 @@ def train(config: Config):
         actions_flat = data['actions'].view(T * B, config.n_zones, 2)
         returns_flat = returns.view(T * B)
         advantages_flat = advantages.view(T * B)
-        # Normalize returns for value loss to keep loss scale reasonable
-        returns_mean = returns_flat.mean()
-        returns_std = returns_flat.std() + 1e-8
-        returns_normalized = (returns_flat - returns_mean) / returns_std
+        # The baseline and the discounted returns share reward units.
         log_probs, entropy, values = model.evaluate_actions(obs_flat, actions_flat)
         policy_loss = -(log_probs * advantages_flat.detach()).mean()
-        # Value loss on normalized returns (critic predicts normalized values)
-        value_loss = F.mse_loss(values, returns_normalized.detach())
+        # Fit raw discounted returns; only advantages are standardized.
+        value_loss = F.mse_loss(values, returns_flat.detach())
         entropy_loss = -entropy.mean()
         total_loss = policy_loss + config.value_coef * value_loss + config.entropy_coef * entropy_loss
         optimizer.zero_grad()

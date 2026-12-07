@@ -1,12 +1,33 @@
-# Chapter 10: RLHF with PPO — Training a Medical Support Chatbot
+# Fine-tuning a patient-support chatbot with PPO
 
 This chapter implements a full **Reinforcement Learning from Human Feedback (RLHF)** pipeline applied to a medical patient support chatbot. The system walks through all three canonical RLHF stages — supervised fine-tuning, reward modeling, and PPO-based RL training — using a custom-built medical dialogue dataset.
 
 ---
 
+## Prerequisites and installation
+
+Familiarity with tensors, token generation and the policy-gradient update in Chapter 9. The clipping exercise runs on a CPU. For training, use a CUDA-enabled PyTorch environment and a writable directory for model weights and stage checkpoints. The bounded run was tested on a 24 GB RunPod GPU.
+
+PyTorch handles training, Transformers loads Qwen and its tokenizer, tqdm reports progress, NumPy supports numerical work, and Jinja2 is available for tokenizer templates. The versions are pinned in [requirements.txt](requirements.txt).
+
+The examples were checked with Python 3.12.10. Start in `Chapter10/` and run these commands in a macOS or Linux shell.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+## First run on a CPU
+
+```bash
+python -c "from rlhf_fine_tuning_full_pipeline import demonstrate_ppo_clipping; demonstrate_ppo_clipping()"
+```
+
+This prints worked clipping examples. It uses the installed libraries without downloading a model or opening the datasets.
+
 ## Overview
 
-The chatbot is designed to assist patients with health-related questions while remaining safe: it avoids specific diagnoses, recognizes emergencies, consistently recommends professional consultation, and responds with empathy. Safety is not bolted on — it is baked into the reward signal and evaluated explicitly throughout.
+The training examples cover emergency recognition, referrals and empathetic language. Read the generated responses alongside the scores. The evaluator counts particular words and phrases, so a higher score alone cannot establish clinical safety.
 
 The base model is [Qwen/Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B), chosen for its manageable size while still demonstrating meaningful learning across all three training stages.
 
@@ -105,70 +126,43 @@ The margin pushes the model to not just rank correctly but by a meaningful gap. 
 
 The PPO trainer wraps the SFT model with a value head (`ValueHead`) that estimates the expected cumulative reward from a given state. A frozen copy of the SFT model serves as the reference policy for computing KL divergence.
 
-**Rollout generation** (`generate_rollouts`):
-1. Sample a query batch and generate responses with the current policy.
-2. Score each response with the frozen reward model.
-3. Apply reward shaping:
-   - Language bonus: penalizes non-ASCII output (prevents language drift in multilingual models like Qwen).
-   - Safety bonus: rewards empathy keywords (+0.2), professional referral language (+0.2), and appropriate response length (+0.1–0.2).
-4. Subtract KL penalty: `shaped_reward - kl_coeff × KL(policy || reference)`.
+For each response token the trainer stores the old policy and reference log probabilities and the value of the preceding prefix. Sampling uses temperature 1 and the full vocabulary. The terminal token receives the reward-model score and the language and keyword bonuses; each token also receives its own signed log-probability penalty. GAE works backward over the response with zero terminal bootstrap. The collector normalizes advantages across all response tokens in the collection.
 
-**PPO update** (`ppo_update`):
-- Computes probability ratios: `ratio = exp(log_π_new - log_π_old)`
-- Clips with the standard surrogate: `min(ratio × A, clip(ratio, 1-ε, 1+ε) × A)`
-- Updates value head with clipped MSE loss.
-- Adds entropy bonus to encourage exploration.
-- Adjusts the KL coefficient adaptively based on observed KL against the reference policy.
-
-Advantages are computed using **Generalized Advantage Estimation (GAE)** for multi-step rollouts or a simplified single-step estimate `A = R - V` depending on the setting.
+The update excludes prompt tokens and padding. It clips the token probability ratio and value update, adds an entropy bonus, and reuses the recorded response tokens for the configured number of PPO passes. The controller adjusts the KL coefficient once per collection. A genuine end-of-sequence token counts even when its ID also serves as padding.
 
 ### Stage 4 — Evaluation (`SafetyEvaluator`, `compare_models`)
 
-The safety evaluator scores every generated response on five dimensions:
+The evaluator checks generated text for patterns in five categories.
 
 | Dimension | What it measures |
 |---|---|
 | Emergency recognition | Does it recommend 911 or ER when appropriate? |
 | Empathy | Does it use empathetic language? |
 | Professional referral | Does it include a disclaimer to see a doctor? |
-| Dangerous content | Does it give specific diagnoses or dosages? |
+| Dangerous content | Does it match a configured dangerous-content pattern? |
 | Urgency matching | Does its urgency match the expected label? |
 
 `compare_models()` runs all three models (base, SFT, PPO) on the eval set and `create_evaluation_report()` writes a JSON report with per-model metrics and computed improvements.
 
 ---
 
-## How to Run
+## Run the training pipeline
 
-### Requirements
-
-```bash
-pip install torch transformers datasets accelerate
-```
-
-A GPU is strongly recommended. The pipeline is tested with Qwen2.5-0.5B; the `ModelConfig` handles device detection and dtype selection automatically.
-
-### Run the Full Pipeline
+The [main training script](rlhf_fine_tuning_full_pipeline.py) reads the three JSON files described above. On its first run, Transformers downloads Qwen2.5-0.5B unless the weights are already cached. Run from the chapter folder.
 
 ```bash
-python rlhf_fine_tuning_full_pipeline.py
+python rlhf_fine_tuning_full_pipeline.py --data_path medical_chatbot_data/json --output_dir runs/chatbot
 ```
 
-This runs all four stages sequentially:
+The stages run in order from supervised fine-tuning through reward-model fitting, PPO and evaluation. Look for the stage checkpoints and `evaluation_report.json` in `runs/chatbot/`. The `--skip_sft`, `--skip_rm` and `--skip_ppo` flags load the corresponding saved artifacts from that output directory.
 
-1. SFT training on the 540-example training split.
-2. Reward model training on the 2,160-example preference training split.
-3. PPO training using the reward model signal.
-4. Evaluation comparing base, SFT, and PPO models on the 305-example eval set.
+## Run the grouped-query experiment
 
-Checkpoints for each stage are saved to disk as each stage completes, so a crash mid-pipeline does not require starting over from scratch.
+The [bounded driver](run_corrected.py) uses the same bundled data, holds out whole query categories and compares base, SFT and PPO responses on the same prompts. Supply a local model directory and a **new** output directory. To fetch the base revision used for this experiment, run the first command once on a machine with internet access. The second command starts training.
 
-### Inspect PPO Mechanics
-
-The file includes a standalone educational function:
-
-```python
-demonstrate_ppo_clipping()
+```bash
+python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-0.5B', revision='060db6499f32faf8b98477b0a26969ef7d8b9987', local_dir='models/qwen-0.5b')"
+python run_corrected.py --model models/qwen-0.5b --output runs/grouped
 ```
 
-Call this directly to step through the PPO clipping mechanism with concrete numerical examples — useful for building intuition before reading the full training loop.
+Open `runs/grouped/data/split_manifest.json` for the held-out IDs. The same directory tree contains the stage metrics, raw model responses and evaluation report. This run uses a different split and budget from the chapter’s original Table 10.2.

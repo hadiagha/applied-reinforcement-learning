@@ -343,7 +343,7 @@ class MCTS_CVRP:
             print("-" * 60)
             print(f"Search complete!")
             print(f"Best distance found: {self.best_distance:.2f}")
-            print(f"Gap from optimal: {((self.best_distance - 784) / 784 * 100):.2f}%")
+            print("Benchmark scoring uses individually rounded edges (see the final report).")
         
         return self.best_solution
     
@@ -757,8 +757,15 @@ def main():
     print("SUMMARY")
     print("=" * 70)
     print(f"Best Distance: {best_solution.calculate_total_distance():.2f}")
-    print(f"Optimal Distance: 784")
-    print(f"Gap: {((best_solution.calculate_total_distance() - 784) / 784 * 100):.2f}%")
+    benchmark_distance = sum(
+        math.floor(instance.get_distance(a, b) + 0.5)
+        for route in best_solution.routes
+        for a, b in zip([instance.depot] + route, route + [instance.depot])
+    )
+    print(f"Rounded-edge benchmark distance: {benchmark_distance}")
+    if instance.name == "A-n32-k5":
+        print("Benchmark optimum: 784")
+        print(f"Benchmark gap: {100 * (benchmark_distance / 784 - 1):.2f}%")
     print(f"Routes Used: {sum(1 for r in best_solution.routes if r)}")
     print()
     

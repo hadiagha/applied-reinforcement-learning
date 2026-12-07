@@ -88,7 +88,7 @@ def optimal_values():
     
     # Working backwards from closing time:
     V = np.zeros(5)
-    V[1] = max(50, p * large_party_revenue)  # 1 hour left: seat small ($50) or gamble ($36)
+    V[1] = 50  # Waiting at the last hour closes the restaurant with no revenue.
     V[2] = max(50, p * large_party_revenue + (1-p) * gamma * V[1])  # 2 hours left
     V[3] = max(50, p * large_party_revenue + (1-p) * gamma * V[2])  # 3 hours left  
     V[4] = max(50, p * large_party_revenue + (1-p) * gamma * V[3])  # 4 hours left
@@ -103,7 +103,7 @@ true_values = optimal_values()
 # Show results
 print("Restaurant Scheduling: Expected Revenue by Hours Remaining")
 print("-" * 55)
-print("Hours Left | TD Learned | True Optimal | Difference")
+print("Hours Left | TD Learned | Analytic rule | Difference")
 print("-" * 55)
 for i in range(5):
     print(f"    {i}      |   ${learned_values[i]:6.2f}   |   ${true_values[i]:6.2f}    |   ${abs(learned_values[i] - true_values[i]):5.2f}")
@@ -120,5 +120,5 @@ plt.grid(True, alpha=0.1)
 plt.savefig('td_convergence.png', dpi=300)
 plt.show()
 
-print(f"\nKey insight: With 4 hours left, expected revenue is ${learned_values[4]:.2f}")
-print(f"This means waiting for large parties is worth ${learned_values[4] - 50:.2f} more than seating immediately!")
+print(f"\nWith 4 hours left, the sampled TD estimate for this rule is ${learned_values[4]:.2f}")
+print(f"In this sample the estimated difference from seating immediately is ${learned_values[4] - 50:.2f}.")
