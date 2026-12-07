@@ -19,16 +19,16 @@ python -m pip install -r requirements.txt
 ## Run the controller
 
 ```bash
-python compare_cooling.py --smoke --output runs/smoke
+python -m experiments.compare_cooling --smoke --output runs/smoke
 ```
 
-The [two-update check](compare_cooling.py) writes `summary.json`, `cooling.pt` and per-episode measurements in `episode_metrics.pt`. Check that the summary reports two updates.
+The [two-update check](experiments/compare_cooling.py) writes `summary.json`, `cooling.pt` and per-episode measurements in `episode_metrics.pt`. Check that the summary reports two updates.
 
 For the chapter’s training curves, run the [main example](datacenter_reinforce_transformer.py). For a full comparison of the frozen policy and PI controllers on shared test conditions, use a fresh directory.
 
 ```bash
 python datacenter_reinforce_transformer.py
-python compare_cooling.py --output runs/full
+python -m experiments.compare_cooling --output runs/full
 ```
 
 The main example writes plots in `outputs/`. The comparison reports weighted cost, energy use and temperature and pressure violations separately. The [numerical example](reinforce_numerical_example.md) walks through one policy update by hand.

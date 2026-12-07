@@ -19,10 +19,10 @@ python -m pip install -r requirements.txt
 ## Check the verifier
 
 ```bash
-python score_financial_answer.py
+python -m experiments.score_financial_answer
 ```
 
-The [fixtures](score_financial_answer.py) check how the scorer handles signed amounts, percentages and ambiguous answers. They run offline without model weights. The [FinQA folder](FinQA_dataset/) contains the labeled examples, including `train.json` and `test.json`.
+The [fixtures](experiments/score_financial_answer.py) check how the scorer handles signed amounts, percentages and ambiguous answers. They run offline without model weights. The [FinQA folder](FinQA_dataset/) contains the labeled examples, including `train.json` and `test.json`.
 
 ## Train or evaluate an adapter
 
@@ -35,7 +35,7 @@ This command chooses the 1.5B Instruct model explicitly. The script’s default 
 To compare the same base model with the saved adapter on the same questions, run the following command after training. If you bring your own adapter, supply its matching base model and adapter file.
 
 ```bash
-python paired_evaluation.py --model Qwen/Qwen2.5-1.5B-Instruct --adapter runs/finqa/lora_adapter.pt --data FinQA_dataset/test.json --out runs/finqa-paired
+python -m experiments.paired_evaluation --model Qwen/Qwen2.5-1.5B-Instruct --adapter runs/finqa/lora_adapter.pt --data FinQA_dataset/test.json --out runs/finqa-paired
 ```
 
-The [paired evaluator](paired_evaluation.py) defaults to 300 questions. It records both completions and both verifier scores. Give each distinct model/adapter pair its own output directory so a resumed run uses the same inputs.
+The [paired evaluator](experiments/paired_evaluation.py) defaults to 300 questions. It records both completions and both verifier scores. Give each distinct model/adapter pair its own output directory so a resumed run uses the same inputs.

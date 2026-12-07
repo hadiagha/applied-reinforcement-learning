@@ -21,11 +21,11 @@ python -m ipykernel install --sys-prefix --name arl-ch05
 
 ```bash
 jupyter nbconvert --to notebook --execute --ExecutePreprocessor.kernel_name=arl-ch05 --ExecutePreprocessor.timeout=-1 --output-dir=runs Ch05_Beta_distribution.ipynb Ch05_MAB_Algorithms.ipynb Ch05_LinUCB.ipynb
-python discount_logging_example.py
+python -m experiments.discount_logging_example
 ```
 
 1. Start with the [beta distribution](Ch05_Beta_distribution.ipynb), then compare the ad-selection policies in the [bandit notebook](Ch05_MAB_Algorithms.ipynb).
 2. Run [LinUCB](Ch05_LinUCB.ipynb) on the [discount workbook](customer_data.xlsx). The historical score credits a sale when the policy’s discount matches the logged offer. An unmatched offer scores zero.
-3. In the [randomized example](discount_logging_example.py), both policies receive the same training data and the offer probabilities are known. The script prints the estimated policy values and their paired difference.
+3. In the [randomized example](experiments/discount_logging_example.py), both policies receive the same training data and the offer probabilities are known. The script prints the estimated policy values and their paired difference.
 
 Executed notebooks appear in `runs/`. The randomized script prints to the terminal.

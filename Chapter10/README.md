@@ -156,11 +156,11 @@ The stages run in order from supervised fine-tuning through reward-model fitting
 
 ## Run the grouped-query experiment
 
-The [bounded driver](run_corrected.py) uses the same bundled data, holds out whole query categories and compares base, SFT and PPO responses on the same prompts. Supply a local model directory and a **new** output directory. To fetch the base revision used for this experiment, run the first command once on a machine with internet access. The second command starts training.
+The [bounded driver](experiments/run_corrected.py) uses the same bundled data, holds out whole query categories and compares base, SFT and PPO responses on the same prompts. Supply a local model directory and a **new** output directory. To fetch the base revision used for this experiment, run the first command once on a machine with internet access. The second command starts training.
 
 ```bash
 python -c "from huggingface_hub import snapshot_download; snapshot_download('Qwen/Qwen2.5-0.5B', revision='060db6499f32faf8b98477b0a26969ef7d8b9987', local_dir='models/qwen-0.5b')"
-python run_corrected.py --model models/qwen-0.5b --output runs/grouped
+python -m experiments.run_corrected --model models/qwen-0.5b --output runs/grouped
 ```
 
 Open `runs/grouped/data/split_manifest.json` for the held-out IDs. The same directory tree contains the stage metrics, raw model responses and evaluation report. This run uses a different split and budget from the chapter’s original Table 10.2.

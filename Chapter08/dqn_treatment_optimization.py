@@ -301,10 +301,9 @@ class TreatmentEnv:
 # ============================================================
 
 class ReplayBuffer:
-    def __init__(self, capacity: int, seed=None):
+    def __init__(self, capacity: int):
         self.capacity = capacity
         self.buffer = deque(maxlen=capacity)
-        self.rng = random.Random(seed)
 
     def push(self, state, action, reward, next_state, done):
         self.buffer.append(
@@ -318,7 +317,7 @@ class ReplayBuffer:
         )
 
     def sample(self, batch_size: int):
-        batch = self.rng.sample(self.buffer, batch_size)
+        batch = random.sample(self.buffer, batch_size)
         states, actions, rewards, next_states, dones = zip(*batch)
         return (
             np.stack(states),
@@ -427,7 +426,7 @@ class DQNAgent:
         self.target_net = MLPQNetwork(state_dim, hidden_dim, action_dim, rng=self.rng)
         self.target_net.copy_from(self.online_net)
 
-        self.replay_buffer = ReplayBuffer(buffer_capacity, seed=seed)
+        self.replay_buffer = ReplayBuffer(buffer_capacity)
 
         self.epsilon = epsilon_start
         self.epsilon_start = epsilon_start

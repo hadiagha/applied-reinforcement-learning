@@ -1,4 +1,4 @@
-"""Run the chapter's corrected, bounded SFT, reward-model and token-level PPO comparison."""
+"""Run the chapter's bounded SFT, reward-model and response-level PPO comparison."""
 import argparse
 from dataclasses import asdict
 import hashlib
@@ -70,7 +70,7 @@ def evaluate(models, tokenizer, examples, device, out):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data",type=Path,default=Path(__file__).parent/"medical_chatbot_data/json")
+    parser.add_argument("--data",type=Path,default=Path(__file__).resolve().parents[1]/"medical_chatbot_data/json")
     parser.add_argument("--model",required=True,help="Local model directory at an immutable release revision.")
     parser.add_argument("--output",type=Path,required=True)
     args = parser.parse_args()

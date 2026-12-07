@@ -79,7 +79,7 @@ Throughout the book you will build and solve real-world optimization problems, i
 
 ## Getting Started
 
-The optional [Essential Python for RL in Business notebook](essential_python_for_rl_bussiness.ipynb) moves from inventory records to one working DQN update. The filename matches the published link. Chapter 1 is conceptual. For other examples, use the requirements file and instructions in the chapter folder.
+The optional [Essential Python for RL in Business notebook](essential_python_for_rl_bussiness.ipynb) covers the Python, business calculations and PyTorch examples used in the book. The filename matches the published link. Chapter 1 is conceptual. For other examples, use the requirements file and instructions in the chapter folder.
 
 ### Choose an environment
 

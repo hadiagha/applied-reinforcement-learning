@@ -7,7 +7,7 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM,AutoTokenizer
 import grpo_rlvr_finqa_full_pipeline as original
-from score_financial_answer import verify
+from .score_financial_answer import verify
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
