@@ -26,37 +26,32 @@ Whether you are a data scientist, ML engineer, operations researcher, or softwar
 
 ## Table of Contents and Code
 
-### Part 1: Fundamentals — Building a Reinforcement Learning Toolkit
+### Part 1: Getting started with reinforcement learning
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 1 | Real-world decision-making with Reinforcement Learning | — |
-| 2 | Modeling factory production as a Markov decision process | [Chapter 2](Chapter02/) |
-| 3 | Building custom environments for picking, pricing and packing | [Chapter 3](Chapter03/) |
+| 1 | Reinforcement Learning: Making decisions over time | — |
+| 2 | Markov Decision Processes: Connecting one decision to the next | [Chapter 2](Chapter02/) |
+| 3 | Reinforcement Learning Environments: Building your own simulation | [Chapter 3](Chapter03/) |
 
-### Part 2: Reinforcement Learning for Business Optimization
-
-| Chapter | Title | Code |
-|---------|-------|------|
-| 4 | Allocating a project budget with dynamic programming | [Chapter 4](Chapter04/) |
-| 5 | Choosing ads and discounts with bandits | [Chapter 5](Chapter05/) |
-| 6 | Learning when to order fuel with tabular RL | [Chapter 6](Chapter06/) |
-| 7 | Planning delivery routes with Monte Carlo tree search | [Chapter 7](Chapter07/) |
-
-### Part 3: Deep Reinforcement Learning for Business Optimization
+### Part 2: Classical reinforcement learning
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 8 | Deep Q-learning in a treatment simulator | [Chapter 8](Chapter08/) |
-| 9 | Controlling data center cooling with policy gradients | [Chapter 9](Chapter09/) |
+| 4 | Dynamic Programming: Finding the best policy | [Chapter 4](Chapter04/) |
+| 5 | Contextual Bandits: Making one-step decisions | [Chapter 5](Chapter05/) |
+| 6 | Tabular Reinforcement Learning: Improving decisions from experience | [Chapter 6](Chapter06/) |
+| 7 | Monte Carlo Tree Search: Exploring choices before acting | [Chapter 7](Chapter07/) |
 
-### Part 4: Reinforcement Learning for Large Language Models Fine-Tuning
+### Part 3: Deep reinforcement learning
 
 | Chapter | Title | Code |
 |---------|-------|------|
-| 10 | Fine-tuning a patient-support chatbot with PPO | [Chapter 10](Chapter10/) |
-| 11 | Training on verifiable financial answers with GRPO | [Chapter 11](Chapter11/) |
-| 12 | Building a portfolio simulator with news signals and RL | [Chapter 12](Chapter12/) |
+| 8 | Deep Q-Learning: Tackling larger decision problems | [Chapter 8](Chapter08/) |
+| 9 | Policy Gradients: Learning a policy directly | [Chapter 9](Chapter09/) |
+| 10 | Proximal Policy Optimization: Improving policies in small steps | [Chapter 10](Chapter10/) |
+| 11 | Group Relative Policy Optimization: Learning by comparing attempts | [Chapter 11](Chapter11/) |
+| 12 | Reinforcement Learning Systems: from models to scalable decision making | [Chapter 12](Chapter12/) |
 
 ---
 
